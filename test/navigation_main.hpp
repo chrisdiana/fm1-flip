@@ -23,5 +23,7 @@ int main(){
  backLocal();assert(!searchPicker&&actionMenu);
  actionMenu=false;localPage=LocalPage::Info;infoReturnPage=LocalPage::BackupActions;infoReturnMenu=false;infoReturnDetail=false;
  backLocal();assert(localPage==LocalPage::BackupActions&&!actionMenu);
+ localPage=LocalPage::StoragePackages;backLocal();assert(localPage==LocalPage::Storage);
+ localPage=LocalPage::Backups;backupsFromStorage=true;backLocal();assert(localPage==LocalPage::Storage&&!backupsFromStorage);
  std::cout<<"Production navigation passed: startup Home, details -> list -> Home, contextual options, editor, confirmations, backups and history\n";
 }

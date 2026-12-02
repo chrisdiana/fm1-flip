@@ -45,6 +45,7 @@ namespace host {
 bool stop(){events.push_back("stop");if(romRequested)interrupted=true;enumerated=false;return true;}
 bool connected(){return enumerated;}
 bool port_attached(){return portSignal;}
+bool last_wait_unstable(){return false;}
 bool is_midi(){return enumerated && !romRequested && (peer==Peer::Running||peer==Peer::NoIdentity||peer==Peer::NoRom);}
 bool wait_reconnect(uint32_t,uint16_t* vid,uint16_t* pid,void(*)(const char*,...),char* error,size_t n){
  events.push_back("reconnect");
@@ -69,3 +70,11 @@ KeyResult send_key(KeyStats*,uint32_t,bool(*)(const KeyStats*)){
 }
 PulseResult calibrate(bool(*)()){events.push_back("calibrate");calibrated=true;return {};}
 }
+
+namespace usbbus {
+enum class Presence { Empty, Device, Unstable, Fault };
+Presence presence=Presence::Device;
+Presence probe(void(*)(const char*,...)){return presence;}
+void prepare_for_host(void(*)(const char*,...)){}
+}
+bool beginUsbSession(String&){return true;}

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cassert>
 #include <iostream>
+namespace crashrec {void mark(const char*){}}
 namespace host {
 using Log=void(*)(const char*,...);
 using TickType_t=uint32_t;

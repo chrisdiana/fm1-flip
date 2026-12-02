@@ -1,3 +1,4 @@
+#include <cassert>
 int main(){
  for(auto scenario:{Peer::Running,Peer::DirectRom,Peer::Cold,Peer::Unknown,Peer::Missing,Peer::NoIdentity,Peer::NoRom,Peer::EnumFailure}) {
   peer=scenario;state={};chip={};hostStarted=false;identifiedFm1=false;observedFirmware="";
@@ -13,6 +14,12 @@ int main(){
   if((peer==Peer::NoIdentity||peer==Peer::Unknown||peer==Peer::EnumFailure) && (contains("key")||contains("rom-request")))return 1;
   if(ok && (!identifiedFm1||!state.connected))return 1;
   if(!ok && identifiedFm1)return 1;
+ }
+ for(auto presence:{usbbus::Presence::Fault,usbbus::Presence::Unstable}){
+  usbbus::presence=presence;events.clear();hostStarted=false;enumerated=false;
+  String error;assert(!connectDevice(error));assert(!error.empty());
+  assert(std::find(events.begin(),events.end(),"enumerate")==events.end());
+  assert(std::find(events.begin(),events.end(),"key")==events.end());
  }
  std::cout<<"Production connection flow passed (running, ROM, cold boot, absent, unknown, identity and handoff failures)\n";
 }

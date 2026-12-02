@@ -41,19 +41,22 @@ struct HTTPClient {
 constexpr int HTTPC_DISABLE_FOLLOW_REDIRECTS=0;
 String networkPreflight(){return "";}String caBundle(fs::FS&){return "";}String clip(String s,size_t){return s;}
 String httpsFailure(int,WiFiClientSecure&,const String&){return "HTTP failed";}
+String downloadFailure(int,size_t,int,WiFiClientSecure&,const String&){return "Download interrupted with diagnostic detail";}
 uint32_t millis(){static uint32_t n=0;return ++n;}void vTaskDelay(int){}
 void progress(const String&,const String&,uint32_t,uint32_t){}
 '''+fn+r'''
 int main(){fs::FS fs;
- for(int scenario=0;scenario<8;++scenario){
+ for(int scenario=0;scenario<9;++scenario){
   declared=scenario==1?int(payload.size()):-1;interrupted=scenario==2;
   freeBytes=scenario==4?4:1000;replyCode=scenario==6?304:200;removed=false;saved.clear();
   uint32_t limit=scenario==3?4:100;
   if(scenario==5)declared=101;
   if(scenario==7)declared=payload.size()+1;
+  if(scenario==8){declared=50;freeBytes=20;}
   Preferences cache;
   String error=get(fs,"https://api.github.com/fixture","/fm1/release.part",limit,progress,&cache,true,[]{return freeBytes;});
   if(scenario==0||scenario==1){assert(error.empty()&&"Valid metadata without Content-Length must stream successfully");assert(saved==payload&&cache.writes==2);}
+  else if(scenario==8){assert(error.find("50 bytes")!=String::npos&&error.find("20 bytes")!=String::npos&&error.find("Remove")!=String::npos);assert(saved.empty()&&cache.writes==0);}
   else if(scenario==6)assert(error=="NOT_MODIFIED"&&cache.writes==0);
   else {assert(!error.empty()&&cache.writes==0);if(scenario==2||scenario==3||scenario==4||scenario==7)assert(removed&&saved.empty());}
  }

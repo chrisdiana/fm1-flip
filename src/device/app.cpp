@@ -82,7 +82,7 @@ bool locked(){return networkPrompt||networkWaiting||localReview||pendingAction.a
 bool cancelOperation(){if(jobBusy.load()&&!uploadOwned){jobCancel.store(true);return true;}return transportCancel();}
 String clipped(String v,size_t max){if(v.length()>max)v.remove(max);return v;}
 String fileId(const String& id){uint8_t hash[32];mbedtls_sha256((const uint8_t*)id.c_str(),id.length(),hash,0);String out;char hex[3];for(auto b:hash){snprintf(hex,sizeof(hex),"%02x",b);out+=hex;}return out;}
-String safeId(String v){String o;for(size_t i=0;i<v.length()&&o.length()<96;i++){char c=v[i];if(isalnum((unsigned char)c)||c=='-'||c=='_'||c=='.')o+=c;}return o;}
+String safeId(String v,size_t max=96){String o;for(size_t i=0;i<v.length()&&o.length()<max;i++){char c=v[i];if(isalnum((unsigned char)c)||c=='-'||c=='_'||c=='.')o+=c;}return o;}
 bool safePath(const String& p){return p.startsWith("/fm1/")&&p.indexOf("..")<0&&p.indexOf('\\')<0;}
 // Interrupted downloads, uploads and backups leave *.part files that nothing
 // lists or reuses. Nothing is in progress at boot, so they are safe to drop.
@@ -101,7 +101,8 @@ Entry readEntry(size_t index);
 String exportName(const String& path){
  String base=path.substring(path.lastIndexOf('/')+1),ext=base.substring(base.lastIndexOf('.'));
  if(path.startsWith("/fm1/packages/"))for(size_t i=0;i<entryCount;i++)if(entryIndex[i].localPath==path){String n=readEntry(i).name;n.replace(' ','-');n=safeId(n);if(n.length())base=n+"-"+readEntry(i).version+ext;break;}
- base.replace(' ','-');base=safeId(base);
+ base=base.substring(0,base.length()-ext.length());base.replace(' ','-');
+ ext=safeId(ext,16);base=safeId(base,96-ext.length())+ext;
  if(base.isEmpty()||base[0]=='.')base="export"+ext;
  return base.startsWith("fm1")?base:"fm1-"+base;
 }

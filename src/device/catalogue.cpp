@@ -82,7 +82,7 @@ String get(fs::FS& fs,const String& url,const String& path,uint32_t limit,Networ
  const char* headers[]={"ETag","Last-Modified"};http.collectHeaders(headers,2);http.addHeader("Accept","application/json");http.addHeader("Accept-Encoding","identity");if(cache&&conditional){String etag=cache->getString("etag"),modified=cache->getString("modified");if(etag.length())http.addHeader("If-None-Match",etag);if(modified.length())http.addHeader("If-Modified-Since",modified);}
  int code=http.GET();if(code==304){http.end();return "NOT_MODIFIED";}if(code!=200){String error=httpsFailure(code,client,url);http.end();return error;}int expected=http.getSize();
  if(expected>=0&&uint32_t(expected)>limit){http.end();return "Metadata response exceeds size limit";}
- if(expected>=0&&space&&uint64_t(expected)>space()){http.end();return "Insufficient metadata scratch space";}
+ if(expected>=0&&space){uint64_t available=space();if(uint64_t(expected)>available){http.end();return "Not enough storage for metadata: need "+String((unsigned long)expected)+" bytes; "+String((unsigned long)available)+" bytes available after the working reserve. Remove an unwanted downloaded package or backup, then retry.";}}
  File out=fs.open(path,FILE_WRITE);if(!out){http.end();return "Cannot create pending response";}
  int writeErrno=0;
  DownloadStream sink(limit,0,[&]()->uint64_t{return space?space():UINT64_MAX;},
@@ -93,11 +93,11 @@ String get(fs::FS& fs,const String& url,const String& path,uint32_t limit,Networ
  // Decode chunk framing through HTTPClient instead of reading its raw socket.
  int received=http.writeToStream(&sink);String error;
  if(!sink.error.empty()){error=sink.error.c_str();if(sink.error=="Download storage write failed")error+=" at byte "+String((unsigned long)sink.bytesWritten())+", errno "+String(writeErrno)+" ("+(writeErrno?String(strerror(writeErrno)):String("driver supplied no error code"))+")";}
- else if(received<0||(expected>=0&&received!=expected))error="Interrupted metadata response";
+ else if(received<0||(expected>=0&&received!=expected))error=downloadFailure(received,sink.bytesWritten(),expected,client,url);
  out.close();if(error.isEmpty()&&cache){cache->putString("nextEtag",clip(http.header("ETag"),256));cache->putString("nextModified",clip(http.header("Last-Modified"),128));}http.end();if(!error.isEmpty())fs.remove(path);return error;
 }
 } // namespace
-void commitCatalogueCache(){Preferences cache;cache.begin("fm1-catalogue",false);cache.putString("etag",cache.getString("nextEtag"));cache.putString("modified",cache.getString("nextModified"));}
+void commitCatalogueCache(){Preferences cache;cache.begin("fm1-catalogue",false);cache.putString("etag",cache.getString("nextEtag"));cache.putString("modified",cache.getString("nextModified"));cache.putULong64("success",time(nullptr));cache.putString("lastFailure","");}
 String scanCatalogue(File& file,const CatalogueVisitor& visitor,CatalogueMetadata* metadata){
  if(!file||file.size()>1024*1024||nextNonSpace(file)!='{')return "Invalid catalogue root or size";
  bool schema=false,entries=false;size_t count=0;uint32_t ids[512];
@@ -112,8 +112,8 @@ String scanCatalogue(File& file,const CatalogueVisitor& visitor,CatalogueMetadat
  return schema&&entries?String():String("Unsupported catalogue schema");
 }
 String refreshHub(fs::FS& fs,const String& pending,NetworkProgress progress,ScratchSpace space){
- time_t now=time(nullptr);if(now<1700000000)return "Clock not synchronized; wait for NTP after connecting Wi-Fi";Preferences cache;cache.begin("fm1-catalogue",false);uint64_t last=cache.getULong64("attempt",0);if(last&&uint64_t(now)<last+86400)return "Catalogue requests are limited to once per 24 hours (including failed attempts)";cache.putULong64("attempt",now);
- File valid=fs.open("/fm1/catalogue.json");bool haveCache=scanCatalogue(valid).isEmpty();valid.close();String raw="/fm1/catalogue.raw.part";String error=get(fs,HUB,raw,RAW_LIMIT,progress,&cache,haveCache,space);if(error=="NOT_MODIFIED")return error;if(!error.isEmpty())return error;File in=fs.open(raw);File out=fs.open(pending,FILE_WRITE);if(!in||!out)error="Cannot open catalogue cache";else error=normalize(in,out,space);in.close();out.close();fs.remove(raw);if(!error.isEmpty())fs.remove(pending);return error;
+ time_t now=time(nullptr);if(now<1700000000)return "Clock not synchronized; wait for NTP after connecting Wi-Fi";String ready=networkPreflight();if(!ready.isEmpty())return ready;Preferences cache;cache.begin("fm1-catalogue",false);cache.remove("attempt");uint64_t last=cache.getULong64("success",0);if(last&&uint64_t(now)<last+86400)return "Catalogue already refreshed successfully within 24 hours. Cached browsing remains available.";
+ File valid=fs.open("/fm1/catalogue.json");bool haveCache=scanCatalogue(valid).isEmpty();valid.close();String raw="/fm1/catalogue.raw.part";String error=get(fs,HUB,raw,RAW_LIMIT,progress,&cache,haveCache,space);if(error=="NOT_MODIFIED"){if(!haveCache)return "Server returned unchanged but no valid catalogue is cached";cache.putULong64("success",now);cache.putString("lastFailure","");return error;}if(!error.isEmpty()){cache.putString("lastFailure",clip(error,512));return error;}File in=fs.open(raw);File out=fs.open(pending,FILE_WRITE);if(!in||!out)error="Cannot open catalogue cache";else error=normalize(in,out,space);in.close();out.close();fs.remove(raw);if(!error.isEmpty()){fs.remove(pending);cache.putString("lastFailure",clip(error,512));}return error;
 }
 String resolveMakerAsset(fs::FS& fs,const String& id,String& url,String& hash,String& metadata,NetworkProgress progress){
  File cat=fs.open("/fm1/catalogue.json");JsonDocument doc;

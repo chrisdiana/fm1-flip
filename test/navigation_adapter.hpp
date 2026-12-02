@@ -14,3 +14,6 @@ struct Entry{String path="saved.fwsc";};
 Entry readEntry(int){return {};}
 
 bool networkPrompt=false,networkWaiting=false;struct Job{};Job pendingNetworkJob;
+
+bool backupsFromStorage=false;
+void openStorage(){localPage=LocalPage::Storage;backupsFromStorage=false;actionMenu=false;dirty=true;}

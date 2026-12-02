@@ -56,3 +56,7 @@ subprocess.run([sys.executable, "tools/check_tls_memory.py"], cwd=root, check=Tr
 subprocess.run([sys.executable, "tools/check_metadata_download.py"], cwd=root, check=True)
 
 subprocess.run([sys.executable, "tools/check_network_queue.py"], cwd=root, check=True)
+
+subprocess.run([sys.executable, 'tools/check_catalogue_retry.py'], cwd=root, check=True)
+
+subprocess.run([sys.executable, 'tools/check_export_names.py'], cwd=root, check=True)

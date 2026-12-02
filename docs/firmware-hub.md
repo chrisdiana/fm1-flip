@@ -75,3 +75,5 @@ The Hub's access terms are published in its [catalogue guide](https://thefirmwar
 The tool intentionally does not fetch package bytes or turn Hub `pkg` into a
 URL. Package download, `.fwsc` parsing, target checks, and flash compatibility
 remain separate steps.
+
+On-device refresh records its daily timestamp only after the validated catalogue is committed to storage, or after a 304 response confirms a valid existing cache. Failed network requests, interrupted transfers, invalid responses and storage/commit failures remain retryable. Legacy attempt-based lockouts are removed on refresh. This device retry policy permits multiple requests after failures; the desktop helper retains its stricter daily-attempt policy.
