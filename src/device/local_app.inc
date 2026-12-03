@@ -631,7 +631,7 @@ String actionSubtitle(size_t index) {
     case 1: return "Packages saved on this device";
     case 2: return query.isEmpty() ? "Name, maker, tags or description" : query;
     case 3: return "Pin or unpin the selected firmware";
-    case 4: return "Save a package for offline use";
+    case 4: return "Download, or check and replace a saved version";
     case 5: return "No backup saved; Create backup is optional";
     case 6: return "Identify the connected FM-1";
     case 7: return "Read and verify the full flash";
@@ -783,7 +783,7 @@ ui::Frame buildLocalFrame(const TransportStatus& transport) {
         frame.right = std::to_string(actionIndex + 1) + "/" + std::to_string(LOCAL_ACTION_COUNT);
         std::vector<ui::Row> rows;
         rows.reserve(LOCAL_ACTION_COUNT);
-        for (size_t i = 0; i < LOCAL_ACTION_COUNT; ++i) rows.push_back({LOCAL_ACTIONS[i], standard(actionSubtitle(i)), "", false});
+        for (size_t i = 0; i < LOCAL_ACTION_COUNT; ++i) rows.push_back({i==4?standard(downloadActionLabel()):LOCAL_ACTIONS[i], standard(actionSubtitle(i)), "", false});
         appendWindow(frame, rows, actionIndex);
         frame.footer = menuHint;
         return frame;
@@ -981,7 +981,8 @@ void paintLocalTick() {
     if (signature != previousStatus) { previousStatus = signature; dirty = true; }
     bool busy = transport.busy || jobBusy.load();
     if (wasBusy && !busy) {
-        if (wasImport && (importStage == "Import failed" || importStage == "Import cancelled")) showLocalInfo(importStage, importDetail);
+        if (wasImport && job.update) showLocalInfo(importStage, importDetail);
+        else if (wasImport && (importStage == "Import failed" || importStage == "Import cancelled")) showLocalInfo(importStage, importDetail);
         else if (!wasImport && (transport.stage == "Error" || transport.stage == "Cancelled")) showLocalInfo(transport.stage == "Cancelled" ? "Cancelled" : "Could not finish", transport.detail);
         else if (wasImport) notice = importStage == "Catalogue unchanged" ? "Catalogue already current" : job.catalogue ? "Catalogue updated" : "Package saved and checked";
         else notice = transport.stage;

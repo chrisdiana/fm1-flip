@@ -36,6 +36,16 @@ A catalogue listing is not a downloaded package. Open its firmware options and c
 
 Downloaded packages can be installed offline. Installation requires a recognized FM-1, a valid FM-1 package and physical confirmation. Catalogue membership and JSON sidecars are optional. Unlisted builds can be installed with unknown chip support; a known older-flash-only build is still refused on newer FM-1 hardware. The writer preserves boot/calibration ranges, writes changed application sectors and checks readback. A reported MIDI boot identity is a further check; inspect actual FM-1 operation after restart.
 
+### Update a downloaded package
+
+Open **Downloaded → firmware details → firmware options → Update package**. In the browser, use **On your switcher → Details → Check for update**.
+
+Flip identifies the saved package from its exact file hash and maker metadata, refreshes the Hub catalogue when the daily cache is due, and downloads the latest supported release for that project. If the hash is unchanged, it reports **Up to date**. When both releases have a valid date, an older catalogue release will not replace a newer saved version. The previous package stays available until the new package passes source-hash and package-integrity checks and both its file and metadata are saved. Flip then removes the selected old version instead of accumulating another copy. If the latest package is already downloaded, Flip verifies and reuses it.
+
+Updating requires Wi-Fi and enough temporary free space for the new download while retaining the old package, plus the 64 KiB working reserve. A failed download, cancellation or storage commit keeps the old package. If cleanup fails after saving the new copy, Flip reports that the old copy remains. Other saved versions and backups are not removed. Installation on FM-1 is a separate, physically confirmed action.
+
+Manually copied files without metadata can only be identified if their hash still matches the cached catalogue. Flip does not guess a project from a filename. Unlisted or retired files that cannot be identified must be replaced manually using a package from their maker.
+
 ### Optional backups and restore
 
 Choose **Home → Create backup** to save a complete **1 MiB** FM-1 image, checked against device CRC and reread from storage. This connects automatically when needed. Existing backups are not removed during installation.

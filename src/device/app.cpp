@@ -14,6 +14,7 @@
 #include "fm1/package.hpp"
 #include "fm1/confirmation.hpp"
 #include "device/download_stream.h"
+#include "device/package_update.h"
 #include "device/network_diagnostics.h"
 #include <ArduinoJson.h>
 #include <LittleFS.h>
@@ -57,7 +58,7 @@ bool actionMenu=true,searchPicker=false,exportActive=false;size_t actionIndex=0,
 File exportFile;WiFiClient exportClient;uint32_t exportLast=0;
 size_t selected=0; uint32_t lastPaint=0; std::atomic<bool> jobBusy(false),reload(false),jobCancel(false);
 SemaphoreHandle_t jobMutex; String jobStage="Idle",jobDetail; uint32_t jobCompleted=0,jobTotal=0;std::atomic<uint32_t> workerStack(0);
-struct Job { String url,hash,path; bool download; bool catalogue=false,refresh=false; String id,metadata; }; Job job;
+struct Job { String url,hash,path; bool download=false; bool catalogue=false,refresh=false,update=false; String id,metadata,oldPath; }; Job job;
 Job pendingNetworkJob;bool networkPrompt=false,networkWaiting=false;size_t networkPromptIndex=0;uint32_t networkReadyStarted=0;
 File upload; String uploadError; bool uploadOwned=false,uploadTrust=false; uint32_t uploadBytes=0;
 uint64_t freeSpace(){
@@ -115,13 +116,73 @@ class FileReader:public fm1::Reader { File& f; public: explicit FileReader(File&
 String validate(const String& path){File f=disk->open(path,FILE_READ);if(!f)return "Cannot open package";FileReader reader(f);fm1::PackageInfo info;auto e=fm1::validatePackage(reader,fm1::DeviceModel::Fm1,info);return e==fm1::PackageError::None?String():String(fm1::errorMessage(e));}
 void jobStatus(const String& stage,const String& message,uint32_t done=0,uint32_t total=0){xSemaphoreTake(jobMutex,portMAX_DELAY);jobStage=stage;jobDetail=message;jobCompleted=done;jobTotal=total;xSemaphoreGive(jobMutex);}
 void finishWorker(){workerStack.store(uxTaskGetStackHighWaterMark(nullptr));jobBusy.store(false);vTaskDelete(nullptr);}
+String hashStoredPackage(const String& path){
+ File file=disk->open(path,FILE_READ);if(!file)return String();
+ mbedtls_sha256_context sha;mbedtls_sha256_init(&sha);mbedtls_sha256_starts(&sha,0);
+ uint8_t buffer[512];bool ok=true;
+ while(file.available()){if(jobCancel.load()){ok=false;break;}size_t n=file.read(buffer,sizeof buffer);if(!n){ok=false;break;}mbedtls_sha256_update(&sha,buffer,n);vTaskDelay(1);}
+ uint8_t digest[32];mbedtls_sha256_finish(&sha,digest);mbedtls_sha256_free(&sha);
+ if(!ok)return String();String hash;char hex[3];for(auto b:digest){snprintf(hex,sizeof hex,"%02x",b);hash+=hex;}return hash;
+}
+bool commitRefreshedCatalogue(const String& pending,String& error){
+ const String path="/fm1/catalogue.json",old=path+".old";
+ File file=disk->open(pending);error=scanCatalogue(file);file.close();if(!error.isEmpty())return false;
+ disk->remove(old);bool hadOld=disk->exists(path);
+ if(hadOld&&!disk->rename(path,old)){error="Cannot preserve catalogue";return false;}
+ if(!disk->rename(pending,path)){if(hadOld)disk->rename(old,path);error="Cannot commit catalogue";return false;}
+ disk->remove(old);commitCatalogueCache();reload.store(true);return true;
+}
+bool refreshCatalogueForUpdate(String& error){
+ File current=disk->open("/fm1/catalogue.json");bool valid=scanCatalogue(current).isEmpty();current.close();
+ Preferences cache;cache.begin("fm1-catalogue",true);uint64_t last=cache.getULong64("success",0);cache.end();
+ if(valid&&last&&uint64_t(time(nullptr))<last+86400)return true;
+ const String pending="/fm1/catalogue-update.part";
+ error=refreshHub(*disk,pending,jobStatus,[]{return freeSpace()>reserveBytes()?freeSpace()-reserveBytes():0;});
+ if(error=="NOT_MODIFIED"){error="";return true;}
+ if(!error.isEmpty()){disk->remove(pending);return false;}
+ if(jobCancel.load()){disk->remove(pending);error="Update cancelled; old copy retained";return false;}
+ bool ok=commitRefreshedCatalogue(pending,error);if(!ok)disk->remove(pending);return ok;
+}
+bool catalogueReleaseOlder(const String& savedDate,const String& metadata){
+ JsonDocument doc;if(deserializeJson(doc,metadata))return false;String date=doc["date"]|"";
+ if(savedDate.length()<10||date.length()<10)return false;
+ for(size_t i=0;i<10;i++){if(i==4||i==7){if(savedDate[i]!='-'||date[i]!='-')return false;}else if(!isdigit((unsigned char)savedDate[i])||!isdigit((unsigned char)date[i]))return false;}
+ return strncmp(date.c_str(),savedDate.c_str(),10)<0;
+}
+String savedPackageProject(const String& path,const String& hash,String* date=nullptr){
+ JsonDocument metadata;File side=disk->open(path+".json");
+ if(side&&side.size()<=8192&&!deserializeJson(metadata,side)){
+  String expected=metadata["sha256"]|"",id=metadata["id"]|"";
+  if(expected.equalsIgnoreCase(hash)&&!id.isEmpty()&&safeId(id)==id){if(date)*date=metadata["date"]|"";return id;}
+ }
+ side.close();String id;
+ File catalogue=disk->open("/fm1/catalogue.json");
+ String error=scanCatalogue(catalogue,[&](uint32_t,JsonObject e){String expected=e["sha256"]|"";if(expected.equalsIgnoreCase(hash)){id=e["id"].as<String>();if(date)*date=e["date"]|"";}});
+ return error.isEmpty()?id:String();
+}
 void networkJob(void*){
- String error; bool ok=true; const String pending=job.path+".part";
+ String error,warning;bool ok=true,reuse=false;
+ if(job.update){
+  jobStatus("Checking update","Checking saved package and latest catalogue");
+  String oldHash=hashStoredPackage(job.oldPath);
+  if(oldHash.length()!=64){jobStatus("Update failed",jobCancel.load()?"Update cancelled; old copy retained":"Cannot read saved package; old copy retained");finishWorker();return;}
+  String savedDate;job.id=savedPackageProject(job.oldPath,oldHash,&savedDate);
+  if(job.id.isEmpty()){jobStatus("Update unavailable","Cannot identify this package's project. Manually copied, unlisted versions need matching maker metadata.");finishWorker();return;}
+  error=networkPreflight();ok=error.isEmpty();
+  if(ok)ok=refreshCatalogueForUpdate(error);
+  if(ok){error=resolveMakerAsset(*disk,job.id,job.url,job.hash,job.metadata,jobStatus);ok=error.isEmpty();}
+  if(ok&&jobCancel.load()){error="Update cancelled; old copy retained";ok=false;}
+  if(ok&&catalogueReleaseOlder(savedDate,job.metadata)){jobStatus("Saved version is newer","The catalogue release is older than your saved version; nothing replaced");reload.store(true);finishWorker();return;}
+  if(ok&&job.hash.equalsIgnoreCase(oldHash)){jobStatus("Up to date","This package matches the latest cached release");reload.store(true);finishWorker();return;}
+  if(ok){job.path="/fm1/packages/"+fileId(job.id+"|"+job.hash)+".fwsc";reuse=disk->exists(job.path);
+   if(reuse){ok=hashStoredPackage(job.path).equalsIgnoreCase(job.hash);if(!ok)error="Existing update file has a different hash; old copy retained";}}
+ }
+ String pending=job.path+".part";
  if(job.refresh){error=refreshHub(*disk,pending,jobStatus,[]{return freeSpace()>reserveBytes()?freeSpace()-reserveBytes():0;});if(error=="NOT_MODIFIED"){jobStatus("Catalogue unchanged","Last valid cache retained");finishWorker();return;}ok=error.isEmpty();}
- if(job.download){error=networkPreflight();ok=error.isEmpty();}
- if(job.download&&ok&&!job.id.isEmpty()){error=resolveMakerAsset(*disk,job.id,job.url,job.hash,job.metadata,jobStatus);ok=error.isEmpty();}
+ if(job.download&&!job.update){error=networkPreflight();ok=error.isEmpty();}
+ if(job.download&&ok&&!job.update&&!job.id.isEmpty()){error=resolveMakerAsset(*disk,job.id,job.url,job.hash,job.metadata,jobStatus);ok=error.isEmpty();}
  if(jobCancel.load()){ok=false;error="Import cancelled";}
- if(job.download&&ok){
+ if(job.download&&ok&&!reuse){
   File cert=disk->open("/fm1/ca.pem",FILE_READ);String ca;
   if(cert&&cert.size()<=32768)ca=cert.readString();
   WiFiClientSecure client;HTTPClient http;
@@ -156,17 +217,21 @@ void networkJob(void*){
   if(ok&&!job.hash.isEmpty()&&!hash.equalsIgnoreCase(job.hash)){ok=false;error="Source SHA-256 mismatch";}
  }
  if(jobCancel.load()){ok=false;error="Import cancelled";}
- if(ok){jobStatus("Validating","Checking import integrity");if(job.catalogue){File f=disk->open(pending);error=scanCatalogue(f);}else error=validate(pending);ok=error.isEmpty();}
+ if(ok){jobStatus("Validating","Checking import integrity");if(job.catalogue){File f=disk->open(pending);error=scanCatalogue(f);}else error=validate(reuse?job.path:pending);ok=error.isEmpty();}
  if(jobCancel.load()){ok=false;error="Import cancelled";}
- if(ok){if(job.catalogue){String old=job.path+".old";disk->remove(old);bool hadOld=disk->exists(job.path);if(hadOld&&!disk->rename(job.path,old)){ok=false;error="Cannot preserve catalogue";}if(ok&&!disk->rename(pending,job.path)){if(hadOld)disk->rename(old,job.path);ok=false;error="Cannot commit catalogue";}if(ok){disk->remove(old);if(job.refresh)commitCatalogueCache();}}else if(disk->exists(job.path)||!disk->rename(pending,job.path)){ok=false;error="Cannot commit package (already saved?)";}}
- if(ok&&job.download&&!job.metadata.isEmpty()){File metadata=disk->open(job.path+".json.part",FILE_WRITE);if(metadata){metadata.print(job.metadata);metadata.close();disk->rename(job.path+".json.part",job.path+".json");}}
+ if(ok&&job.update&&freeSpace()<reserveBytes()+job.metadata.length()){ok=false;error="Not enough storage for update metadata; old copy retained";}
+ if(ok&&job.update)ok=commitPackageReplacement(*disk,pending,job.path,job.oldPath,job.metadata,reuse,error,warning);
+ if(ok&&!job.update){if(job.catalogue){String old=job.path+".old";disk->remove(old);bool hadOld=disk->exists(job.path);if(hadOld&&!disk->rename(job.path,old)){ok=false;error="Cannot preserve catalogue";}if(ok&&!disk->rename(pending,job.path)){if(hadOld)disk->rename(old,job.path);ok=false;error="Cannot commit catalogue";}if(ok){disk->remove(old);if(job.refresh)commitCatalogueCache();}}else if(disk->exists(job.path)||!disk->rename(pending,job.path)){ok=false;error="Cannot commit package (already saved?)";}}
+ if(ok&&job.download&&!job.update&&!job.metadata.isEmpty()){File metadata=disk->open(job.path+".json.part",FILE_WRITE);if(metadata){metadata.print(job.metadata);metadata.close();disk->rename(job.path+".json.part",job.path+".json");}}
  if(!ok)disk->remove(pending);
- jobStatus(ok?"Imported":jobCancel.load()?"Import cancelled":"Import failed",ok?"Package integrity checked; hardware compatibility remains unknown":error);
+ jobStatus(ok?(job.update?"Package updated":"Imported"):jobCancel.load()?"Import cancelled":"Import failed",ok?(job.update?(warning.isEmpty()?String("New package saved and old version removed. Install separately to change FM-1."):warning):String("Package integrity checked; hardware compatibility remains unknown")):error);
  reload.store(true);finishWorker();
 }
 bool startJob(const Job& next){if(locked())return false;job=next;jobCancel.store(false);jobBusy.store(true);jobStatus("Queued",next.path);if(xTaskCreate(networkJob,"fm1-import",12288,nullptr,1,nullptr)!=pdPASS){jobBusy.store(false);jobStatus("Error","Cannot allocate import worker");return false;}return true;}
 size_t matchCount();
 String downloadReason(const Entry& e);
+bool queuePackageUpdate(const String& path);
+String downloadActionLabel();
 Entry readEntry(size_t index){
  Entry out;if(index>=entryCount)return out;auto& ref=entryIndex[index];
  if(ref.offset){File file=disk->open("/fm1/catalogue.json");if(!file||!file.seek(ref.offset))return out;JsonDocument doc;if(deserializeJson(doc,file))return out;JsonObject e=doc.as<JsonObject>();enrichBundledPresentation(e);out.artworkUrl=clipped(e["artworkUrl"]|"",768);out.popularityKnown=e["hubInstalls"].is<uint32_t>()&&e["hubInstalls"].as<uint32_t>()<=2147483647u;out.popularity=e["hubInstalls"]|0;out.id=e["id"]|"";out.name=clipped(e["name"]|"Unnamed",80);out.author=clipped(e["author"]|"",80);out.description=clipped(e["description"]|"",640);out.version=clipped(e["version"]|"",40);out.hubUrl=clipped(e["hubUrl"]|"",256);out.sourceUrl=clipped(e["sourceUrl"]|"",256);out.projectUrl=clipped(e["projectUrl"].is<const char*>()?e["projectUrl"].as<String>():e["sourceUrl"].as<String>(),256);out.releaseUrl=clipped(e["releaseUrl"]|"",256);out.license=clipped(e["license"]|"",96);out.sha256=clipped(e["sha256"]|"",64);out.chip=e["chip"]|"";out.date=e["date"]|"";out.beta=e["beta"]|false;out.size=e["size"]|0;out.downloadable=!e["external_only"].as<bool>()&&out.sha256.length()==64&&!out.releaseUrl.isEmpty();for(JsonVariant tag:e["tags"].as<JsonArray>()){if(out.tags.length()<160){if(out.tags.length())out.tags+=' ';out.tags+=clipped(tag.as<String>(),32);}}out.path=ref.localPath;
@@ -290,6 +355,7 @@ void configureWeb(){
  for(size_t n=offset;n<total&&a.size()<16;n++){auto e=readEntry(result[n]);auto o=a.add<JsonObject>();o["id"]=e.id;o["name"]=e.name;o["author"]=e.author;o["description"]=e.description;o["version"]=e.version;o["hubUrl"]=e.hubUrl;o["sourceUrl"]=e.sourceUrl;o["projectUrl"]=e.projectUrl;o["releaseUrl"]=e.releaseUrl;o["license"]=e.license;o["downloadable"]=e.downloadable;o["downloadReason"]=e.downloadable?String():downloadReason(e);o["size"]=e.size;o["saved"]=!e.path.isEmpty();o["favorite"]=e.favorite;o["tags"].to<JsonArray>().add(e.tags);o["chip"]=e.chip;o["beta"]=e.beta;o["date"]=e.date;o["compatibility"]=gallery::status(gallery::compatibility(e.chip.c_str(),flash));o["hardwareTested"]=false;o["artworkUrl"]=e.artworkUrl;if(e.popularityKnown)o["hubInstalls"]=e.popularity;else o["hubInstalls"]=nullptr;o["path"]=e.path;}
  d["total"]=total;d["offset"]=offset;d["limit"]=16;sendJson(d);});
  server.on("/api/favorite",HTTP_POST,[]{if(!storageReady||locked())return reject(409,"Storage busy");for(size_t i=0;i<entryCount;i++)if(readEntry(i).id==server.arg("id")){toggleFavorite(i);dirty=true;return reject(200,"Favorite updated");}reject(404,"Unknown entry");});
+ server.on("/api/update",HTTP_POST,[]{if(!storageReady||locked())return reject(409,"Storage busy");if(queuePackageUpdate(server.arg("path")))return reject(202,"Package update queued; old copy retained until validated");reject(400,"Select a saved .fwsc package");});
  server.on("/api/download",HTTP_POST,[]{if(!storageReady||locked())return reject(409,"Storage busy");for(size_t i=0;i<entryCount;i++)if(readEntry(i).id==server.arg("id")){auto e=readEntry(i);if(!e.downloadable||!e.path.isEmpty())return reject(400,"No supported maker package or already saved");String id=fileId(e.id+"|"+e.sha256);if(id.isEmpty())return reject(400,"Invalid package ID");Job next;next.path="/fm1/packages/"+id+".fwsc";next.download=true;next.id=e.id;if(requestNetworkJob(next))return reject(202,"Maker download queued; inspect import status for validation result");return reject(503,"Worker unavailable");}reject(404,"Unknown entry");});
  server.on("/api/refresh",HTTP_POST,[]{if(!storageReady||locked())return reject(409,"Storage busy");if(wifiEnabled&&WiFi.status()!=WL_CONNECTED)return reject(409,"Connect station Wi-Fi first");if(freeSpace()<reserveBytes()+64*1024)return reject(409,"Insufficient catalogue working space");Job next;next.path="/fm1/catalogue.json";next.download=false;next.catalogue=true;next.refresh=true;if(requestNetworkJob(next))return reject(202,"Catalogue refresh queued (at most once per day)");reject(503,"Worker unavailable");});
  server.on("/api/upload",HTTP_POST,[]{reject(uploadError.isEmpty()?202:400,uploadError.isEmpty()?"Upload received; inspect import status for validation result":uploadError);},[]{onUpload(false);});
@@ -311,6 +377,11 @@ void configureWeb(){
 }
 void selectStep(int amount);
 void chooseAction();
+bool queuePackageUpdate(const String& path){
+ if(!storageReady||locked()||!safePath(path)||!path.startsWith("/fm1/packages/")||!path.endsWith(".fwsc")||!disk->exists(path))return false;
+ Job next;next.path=path;next.oldPath=path;next.download=true;next.update=true;return requestNetworkJob(next);
+}
+String downloadActionLabel(){int i=selectedIndex();return i>=0&&!entryIndex[i].localPath.isEmpty()?"Update package":"Download package";}
 #include "local_app.inc"
 void selectStep(int amount){size_t n=matchCount();if(n){selected=(selected+n+amount)%n;dirty=true;}}
 void installConfirm(){if(locked())return;int idx=selectedIndex();if(idx<0){notice="Save a validated package first";return;}auto selectedEntry=readEntry(idx);if(selectedEntry.path.isEmpty()){notice="Save a validated package first";return;}String label=selectedEntry.name+" "+selectedEntry.version;if(!pendingAction.arm(fm1::ActionKind::Install,selectedEntry.path.c_str(),label.c_str()))return;confirmInstall=true;dirty=true;}
@@ -318,7 +389,7 @@ String downloadReason(const Entry& e){
  if(e.id=="jiant")return "JIANT requires its maker installer for additional components. See the project manual; restore official firmware first when coming from other custom firmware.";
  return "No supported standalone maker package is available in this catalogue listing. Use the maker project or installer.";
 }
-void downloadSelected(){int i=selectedIndex();if(i<0||!storageReady||locked())return;auto e=readEntry(i);if(!e.downloadable){notice=downloadReason(e);dirty=true;return;}if(!e.path.isEmpty()){notice="Already saved offline";dirty=true;return;}Job next;next.path="/fm1/packages/"+fileId(e.id+"|"+e.sha256)+".fwsc";next.download=true;next.id=e.id;requestNetworkJob(next);dirty=true;}
+void downloadSelected(){int i=selectedIndex();if(i<0||!storageReady||locked())return;auto e=readEntry(i);if(!e.path.isEmpty()){queuePackageUpdate(e.path);dirty=true;return;}if(!e.downloadable){notice=downloadReason(e);dirty=true;return;}Job next;next.path="/fm1/packages/"+fileId(e.id+"|"+e.sha256)+".fwsc";next.download=true;next.id=e.id;requestNetworkJob(next);dirty=true;}
 void refreshSelected(){if(!storageReady||locked())return;if(freeSpace()<reserveBytes()+64*1024){notice="Catalogue scratch reserve unavailable";dirty=true;return;}Job next;next.path="/fm1/catalogue.json";next.download=false;next.catalogue=true;next.refresh=true;requestNetworkJob(next);dirty=true;}
 void connectOrBackup(){if(locked())return;if(!storageReady){notice="Storage unavailable; Wi-Fi Files for setup";dirty=true;return;}auto s=transportStatus();if(s.connected)transportBackup();else transportConnect();dirty=true;}
 void chooseAction() {

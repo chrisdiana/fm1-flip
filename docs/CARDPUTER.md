@@ -45,7 +45,7 @@ Additional shortcuts in firmware browsing/detail views:
 | --- | --- |
 | **`[`** | Toggle the selected firmware's favorite status |
 | **`]`** | Connect FM-1, or create a backup if already connected in ROM mode |
-| **`{`** | Download the selected package |
+| **`{`** | Download or check for an update to the selected package |
 | **`}`** | Refresh the catalogue |
 | **Backslash** | Review installation of the selected saved package from its detail view |
 

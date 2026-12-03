@@ -62,6 +62,10 @@ DRIVER = r'''<script>
   document.querySelector('[data-view=library]').click();
   await wait(()=>document.querySelectorAll('#library-list article').length===2);
   assert(document.querySelector('#library-list').textContent.includes('Legacy saved firmware'),'Saved releases missing outside catalogue');
+  document.querySelector('#library-list article button').click();await wait(()=>document.querySelector('#detail').open);
+  [...document.querySelectorAll('#detailbody button')].find(b=>b.textContent==='Check for update').click();
+  await wait(()=>document.querySelector('#message').textContent.includes('queued'));
+  document.querySelector('#detail').close();
   document.querySelector('[data-view=device]').click();
   await wait(()=>document.querySelector('#device-current').textContent.includes('Last identified'));
   assert(!document.querySelector('#device-current').textContent.includes('Live identity confirmed'),'Cached firmware falsely shown live');
@@ -90,7 +94,7 @@ def main():
             sourceUrl='https://github.com/maker/project',hubUrl='https://thefirmwarehub.com/'))
     requests=[]
     hotspot={"enabled":False}
-    library=[dict(records[0],saved=True),dict(records[1],id='local-legacy',name='Legacy saved firmware',version='0.7',saved=True,local=True)]
+    library=[dict(records[0],saved=True,path='/fm1/packages/saved.fwsc'),dict(records[1],id='local-legacy',name='Legacy saved firmware',version='0.7',saved=True,local=True)]
     class Handler(http.server.BaseHTTPRequestHandler):
         def log_message(self,*_): pass
         def reply(self,payload,status=200,kind='application/json'):
@@ -122,6 +126,7 @@ def main():
             if self.path=='/api/hotspot':
                 hotspot['enabled']=urllib.parse.parse_qs(body).get('enabled')==['true']
                 return self.reply('Hotspot setting saved',202,'text/plain')
+            if self.path=='/api/update': return self.reply('Package update queued for fixture only',202,'text/plain')
             if self.path=='/api/download': return self.reply('Download queued for fixture only',202,'text/plain')
             if self.path=='/api/restore': return self.reply('Restore armed; physical confirmation required',202,'text/plain')
             return self.reply('Unexpected action',400,'text/plain')
@@ -141,8 +146,9 @@ def main():
                 error=run.stdout[run.stdout.find('data-test-result'):run.stdout.find('data-test-result')+250]
                 raise SystemExit('Web browser fixture failed: '+error+' '+run.stderr[-1000:])
         assert any(path=='/api/download' for path,_ in requests)
+        assert any(path=='/api/update' and data.get('path')==['/fm1/packages/saved.fwsc'] for path,data in requests)
         assert any(path=='/api/restore' for path,_ in requests)
-        assert all(path in ('/api/download','/api/restore','/api/hotspot') for path,_ in requests)
+        assert all(path in ('/api/download','/api/update','/api/restore','/api/hotspot') for path,_ in requests)
         assert [data['enabled'] for path,data in requests if path=='/api/hotspot']==[['true'],['false']]
         print('Browser passed: default popularity, artwork, pagination, search/filters, separate downloaded library, stale-vs-live firmware, empty confirmed history, queued actions and safe metadata')
     finally:

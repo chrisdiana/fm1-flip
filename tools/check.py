@@ -60,3 +60,7 @@ subprocess.run([sys.executable, "tools/check_network_queue.py"], cwd=root, check
 subprocess.run([sys.executable, 'tools/check_catalogue_retry.py'], cwd=root, check=True)
 
 subprocess.run([sys.executable, 'tools/check_export_names.py'], cwd=root, check=True)
+
+subprocess.run([sys.executable, 'tools/check_package_update.py'], cwd=root, check=True)
+
+subprocess.run([sys.executable, 'tools/check_update_selection.py'], cwd=root, check=True)
