@@ -64,3 +64,5 @@ subprocess.run([sys.executable, 'tools/check_export_names.py'], cwd=root, check=
 subprocess.run([sys.executable, 'tools/check_package_update.py'], cwd=root, check=True)
 
 subprocess.run([sys.executable, 'tools/check_update_selection.py'], cwd=root, check=True)
+
+subprocess.run([sys.executable, 'tools/check_file_labels.py'], cwd=root, check=True)

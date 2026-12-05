@@ -312,6 +312,20 @@ void onUpload(bool trust,bool catalogue=false){auto& u=server.upload();if(u.stat
 void startWifiJoin(const String& ssid,const String& password);
 bool setWifiPower(bool enabled,bool reconnect=true);
 bool requestNetworkJob(const Job& next);
+void describeStoredFile(JsonObject row,const String& path){
+ String name=path.substring(path.lastIndexOf('/')+1),package=path;
+ row["name"]=name;row["version"]="";row["author"]="";row["kind"]="File";row["deletablePackage"]=false;
+ if(path.startsWith("/fm1/backups/")){row["kind"]=path.endsWith(".json")?"Backup metadata":"Backup";return;}
+ if(path.startsWith("/fm1/logs/")){row["kind"]="Session log";return;}
+ if(!path.startsWith("/fm1/packages/"))return;
+ if(path.endsWith(".fwsc.json")){package.remove(package.length()-5);row["kind"]="Firmware metadata";}
+ else if(path.endsWith(".fwsc")){row["kind"]="Firmware package";row["deletablePackage"]=true;}
+ else return;
+ row["packagePath"]=package;
+ for(size_t i=0;i<entryCount;i++)if(entryIndex[i].localPath==package){
+  auto entry=readEntry(i);row["name"]=entry.name;row["version"]=entry.version;row["author"]=entry.author;break;
+ }
+}
 bool setHotspot(bool enabled) {
  if(enabled&&!wifiEnabled&&!setWifiPower(true,false))return false;
  bool ok=enabled?WiFi.softAP("FM1-Flip",apPassword.c_str()):WiFi.softAPdisconnect(true);
@@ -364,7 +378,22 @@ void configureWeb(){
  server.on("/api/wifi",HTTP_POST,[]{String ssid=server.arg("ssid"),pass=server.arg("password");if(ssid.isEmpty()||ssid.length()>32||pass.length()>63)return reject(400,"Invalid network credentials");startWifiJoin(ssid,pass);reject(202,"Joining Wi-Fi; the result will appear on the device and in status");});
  server.on("/api/wifi-power",HTTP_POST,[]{if(locked())return reject(409,"Operation in progress");String value=server.arg("enabled");if(value!="true"&&value!="false")return reject(400,"Use enabled=true or false");reject(202,value=="true"?"Turning Wi-Fi on":"Turning Wi-Fi radio off; browser connection will close");pendingWifiPower=value=="true"?1:0;hotspotChangeAt=millis()+300;if(pendingWifiPower==0)pendingHotspot=-1;});
  server.on("/api/hotspot",HTTP_POST,[]{if(locked())return reject(409,"Operation in progress");String enabled=server.arg("enabled");if(enabled!="true"&&enabled!="false")return reject(400,"Use enabled=true or false");bool next=enabled=="true";reject(202,next?"Enabling hotspot":"Disabling hotspot; use the home-network address or on-device controls to reconnect");pendingHotspot=next?1:0;hotspotChangeAt=millis()+300;});
- server.on("/api/files",HTTP_GET,[]{if(!storageReady||locked())return reject(409,"Storage unavailable or busy");JsonDocument d;auto a=d.to<JsonArray>();for(auto dirName:{"/fm1/packages","/fm1/backups","/fm1/logs"}){File dir=disk->open(dirName);for(File f=dir.openNextFile();f&&a.size()<96;f=dir.openNextFile()){if(f.isDirectory())continue;String name=f.name();if(name.endsWith(".part"))continue;auto o=a.add<JsonObject>();o["path"]=String(dirName)+"/"+name.substring(name.lastIndexOf('/')+1);o["size"]=f.size();o["deletableBackup"]=String(dirName)=="/fm1/backups"&&name.endsWith(".bin")&&transportCanDeleteBackup(o["path"].as<String>());}}sendJson(d);});
+ server.on("/api/files",HTTP_GET,[]{
+  if(!storageReady||locked())return reject(409,"Storage unavailable or busy");
+  // Stream one labeled row at a time: Cardputer has no PSRAM for a full list.
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);server.send(200,"application/json","");server.sendContent("[");size_t count=0;
+  for(auto dirName:{"/fm1/packages","/fm1/backups","/fm1/logs"}){
+   File dir=disk->open(dirName);
+   for(File f=dir.openNextFile();f&&count<96;f=dir.openNextFile()){
+    if(f.isDirectory())continue;String name=f.name();if(name.endsWith(".part"))continue;
+    JsonDocument row;auto o=row.to<JsonObject>();o["path"]=String(dirName)+"/"+name.substring(name.lastIndexOf('/')+1);o["size"]=f.size();
+    describeStoredFile(o,o["path"].as<String>());
+    o["deletableBackup"]=String(dirName)=="/fm1/backups"&&name.endsWith(".bin")&&transportCanDeleteBackup(o["path"].as<String>());
+    String payload;serializeJson(row,payload);if(count++)server.sendContent(",");server.sendContent(payload);vTaskDelay(1);
+   }
+  }
+  server.sendContent("]");server.sendContent("");
+ });
  server.on("/api/export",HTTP_GET,[]{String path=server.arg("path");if(!storageReady||locked())return reject(409,"Storage unavailable or busy");if(!safePath(path)||path.endsWith(".part")||path=="/fm1/ca.pem")return reject(400,"Invalid path");File f=disk->open(path);if(!f||f.isDirectory())return reject(404,"File missing");String name=exportName(path);server.sendHeader("Content-Disposition","attachment; filename=\""+name+"\"");server.sendHeader("X-Content-Type-Options","nosniff");server.sendHeader("Cache-Control","no-store");server.setContentLength(f.size());server.send(200,exportContentType(name),"");exportFile=f;exportClient=server.client();exportLast=millis();exportActive=true;});
  server.on("/api/cancel",HTTP_POST,[]{if(cancelOperation())reject(202,"Cancellation requested; finishing the current sector");else reject(409,"Operation is not cancellable at this stage");});
  server.on("/api/restore",HTTP_POST,[]{String path=server.arg("path");if(!storageReady||locked())return reject(409,"Storage unavailable or busy");if(!safePath(path)||!path.startsWith("/fm1/backups/")||!path.endsWith(".bin")||!disk->exists(path))return reject(400,"Select an existing backup .bin file");if(!pendingAction.arm(fm1::ActionKind::Restore,path.c_str(),path.c_str()))return reject(409,"Another confirmation is already armed");actionMenu=false;searchPicker=false;detail=false;confirmInstall=true;dirty=true;reject(202,"Restore armed. Hold the on-device confirmation control for two seconds to start; cancel on-device to dismiss.");});

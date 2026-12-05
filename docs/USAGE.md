@@ -68,6 +68,12 @@ Open **Home → Web UI / hotspot**. The hotspot defaults **off**; turn it on whe
 
 The browser can queue downloads and imports; installation uses handheld controls and physical confirmation. Web restore selection also requires confirmation on the handheld. Artwork loads in the browser and may be unavailable without Internet access. Files and cached metadata remain usable offline.
 
+### Delete saved firmware in the browser
+
+Open **On your switcher → Details → Delete firmware**, or **Files & backups → Delete firmware** on a firmware package row, then confirm. Files show firmware names and versions alongside their stored paths; associated JSON files are labeled **Firmware metadata**. Deleting a package also removes its metadata. It only removes the saved copy on the switcher and does not change what is installed on FM-1. Deletion is blocked during active operations or pending confirmations.
+
+Files without identifying metadata keep their original filenames. Flip does not guess firmware names from hashes.
+
 ## Troubleshooting
 
 | Symptom | What to check |

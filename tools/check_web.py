@@ -65,13 +65,24 @@ DRIVER = r'''<script>
   document.querySelector('#library-list article button').click();await wait(()=>document.querySelector('#detail').open);
   [...document.querySelectorAll('#detailbody button')].find(b=>b.textContent==='Check for update').click();
   await wait(()=>document.querySelector('#message').textContent.includes('queued'));
-  document.querySelector('#detail').close();
+  const deleteInDetails=[...document.querySelectorAll('#detailbody button')].find(b=>b.textContent==='Delete firmware');
+  assert(deleteInDetails,'Delete firmware missing from downloaded details');
+  window.confirm=()=>false;deleteInDetails.click();assert(document.querySelector('#detail').open,'Cancel must keep the firmware details');
+  window.confirm=message=>{assert(message.includes('Firmware 00')&&message.includes('FM-1'),'Deletion confirmation must name the firmware and its scope');return true};
+  deleteInDetails.click();await wait(()=>document.querySelectorAll('#library-list article').length===1&&!document.querySelector('#detail').open);
   document.querySelector('[data-view=device]').click();
   await wait(()=>document.querySelector('#device-current').textContent.includes('Last identified'));
   assert(!document.querySelector('#device-current').textContent.includes('Live identity confirmed'),'Cached firmware falsely shown live');
   assert(document.querySelector('#device-history').textContent.includes('No confirmed installations'),'Download falsely became installation history');
   [...document.querySelectorAll('nav button')].find(b=>b.textContent==='Files & backups').click();
   await wait(()=>[...document.querySelectorAll('#list button')].some(b=>b.textContent==='Select for restore'));
+  const packageRow=[...document.querySelectorAll('#list article')].find(a=>a.querySelector('h3')?.textContent==='Firmware files fixture 2.0'&&a.textContent.includes('Firmware package'));
+  const metadataRow=[...document.querySelectorAll('#list article')].find(a=>a.textContent.includes('Firmware metadata'));
+  assert(packageRow&&metadataRow,'Readable file associations missing');
+  assert(packageRow.textContent.includes('/fm1/packages/other-hash.fwsc'),'Underlying filename must remain visible');
+  assert(![...metadataRow.querySelectorAll('button')].some(b=>b.textContent==='Delete firmware'),'Metadata must not masquerade as a firmware deletion');
+  window.confirm=()=>true;[...packageRow.querySelectorAll('button')].find(b=>b.textContent==='Delete firmware').click();
+  await wait(()=>!document.querySelector('#list').textContent.includes('Firmware files fixture'));
   [...document.querySelectorAll('#list button')].find(b=>b.textContent==='Select for restore').click();
   await wait(()=>document.querySelector('#message').textContent.includes('physical confirmation'));
   document.documentElement.dataset.testResult='PASS';
@@ -92,6 +103,9 @@ def main():
             beta=i%2==0,chip='new',compatibility='unknown',size=1234,saved=False,
             downloadable=True,favorite=False,license='GPL-3.0-only',hubInstalls=(i+1)*10,artworkUrl='/fixture-card.svg' if i%2 else None,
             sourceUrl='https://github.com/maker/project',hubUrl='https://thefirmwarehub.com/'))
+    file_entries=[dict(path='/fm1/backups/backup-1.bin',name='backup-1.bin',kind='Backup',size=1048576,deletableBackup=False),
+        dict(path='/fm1/packages/other-hash.fwsc',name='Firmware files fixture',version='2.0',author='Maker',kind='Firmware package',size=1234),
+        dict(path='/fm1/packages/other-hash.fwsc.json',name='Firmware files fixture',version='2.0',kind='Firmware metadata',size=123)]
     requests=[]
     hotspot={"enabled":False}
     library=[dict(records[0],saved=True,path='/fm1/packages/saved.fwsc'),dict(records[1],id='local-legacy',name='Legacy saved firmware',version='0.7',saved=True,local=True)]
@@ -108,7 +122,7 @@ def main():
             if url.path=='/api/library':return self.reply(dict(entries=library,total=len(library),storageLabel='fixture switcher'))
             if url.path=='/api/device':return self.reply(dict(current=dict(firmwareProduct='FM-1_918',firmwareKnown=True,firmwareLive=False,mode='disconnected'),record=dict(lastObserved=dict(product='FM-1_918'),history=[])))
             if url.path=='/api/status': return self.reply(dict(stage='Fixture',detail='No hardware attached',storageReady=True,free=4000000,completed=0,total=0,canCancel=False,busy=False,targetFlashId=0,ap='127.0.0.1',station='127.0.0.1',apEnabled=hotspot['enabled'],wifiResult='Connected to fixture network'))
-            if url.path=='/api/files': return self.reply([dict(path='/fm1/backups/backup-1.bin',size=1048576,deletableBackup=False)])
+            if url.path=='/api/files': return self.reply(file_entries)
             if url.path=='/api/catalogue':
                 rows=[r for r in records if val('q').lower() in ' '.join([r['name'],r['author'],r['description'],*r['tags']]).lower()]
                 if val('release') in ('beta','stable'): rows=[r for r in rows if r['beta']==(val('release')=='beta')]
@@ -126,6 +140,11 @@ def main():
             if self.path=='/api/hotspot':
                 hotspot['enabled']=urllib.parse.parse_qs(body).get('enabled')==['true']
                 return self.reply('Hotspot setting saved',202,'text/plain')
+            if self.path=='/api/delete':
+                path=urllib.parse.parse_qs(body)['path'][0]
+                library[:]=[entry for entry in library if entry.get('path')!=path]
+                file_entries[:]=[entry for entry in file_entries if entry['path'] not in (path,path+'.json')]
+                return self.reply('Package deleted',200,'text/plain')
             if self.path=='/api/update': return self.reply('Package update queued for fixture only',202,'text/plain')
             if self.path=='/api/download': return self.reply('Download queued for fixture only',202,'text/plain')
             if self.path=='/api/restore': return self.reply('Restore armed; physical confirmation required',202,'text/plain')
@@ -147,8 +166,9 @@ def main():
                 raise SystemExit('Web browser fixture failed: '+error+' '+run.stderr[-1000:])
         assert any(path=='/api/download' for path,_ in requests)
         assert any(path=='/api/update' and data.get('path')==['/fm1/packages/saved.fwsc'] for path,data in requests)
+        assert [data['path'][0] for path,data in requests if path=='/api/delete']==['/fm1/packages/saved.fwsc','/fm1/packages/other-hash.fwsc']
         assert any(path=='/api/restore' for path,_ in requests)
-        assert all(path in ('/api/download','/api/update','/api/restore','/api/hotspot') for path,_ in requests)
+        assert all(path in ('/api/download','/api/update','/api/delete','/api/restore','/api/hotspot') for path,_ in requests)
         assert [data['enabled'] for path,data in requests if path=='/api/hotspot']==[['true'],['false']]
         print('Browser passed: default popularity, artwork, pagination, search/filters, separate downloaded library, stale-vs-live firmware, empty confirmed history, queued actions and safe metadata')
     finally:
