@@ -96,11 +96,36 @@ void removeStaleParts(){
  }
 }
 Entry readEntry(size_t index);
+// Stable numbered files remain compatible with restore/delete. Resolve legacy
+// metadata once when listing backups; never infer a release version from a
+// catalogue identity pattern (it can cover several releases).
+String backupDisplayName(const String& path){
+ String base=path.substring(path.lastIndexOf('/')+1);
+ int dot=base.lastIndexOf('.');if(dot>=0)base=base.substring(0,dot);
+ String metadataPath="/fm1/backups/"+base+".json";
+ File file=disk->open(metadataPath,FILE_READ);JsonDocument metadata;
+ if(!file || file.size()>4096 || deserializeJson(metadata,file))return base;
+ file.close();
+ String identity=metadata["firmware"]|"";
+ if(identity.isEmpty())return base;
+ String name=metadata["firmwareName"]|"";
+ if(name.isEmpty()){
+  struct IdentityName{String identity,name;};
+  static std::vector<IdentityName> cached;static uint32_t generation=UINT32_MAX;
+  if(generation!=favoriteGeneration){cached.clear();generation=favoriteGeneration;}
+  bool found=false;for(const auto& item:cached)if(item.identity==identity){name=item.name;found=true;break;}
+  if(!found){name=firmwareNameForIdentity(*disk,identity);if(cached.size()<16)cached.push_back({identity,name});}
+ }
+ if(name.isEmpty())name=identity;
+ else name+=" ("+identity+")";
+ return clipped(name,144)+" - version unknown - "+base;
+}
 // Download name for an exported file: "fm1-" + its file name; saved packages
 // (stored under a hash) use their catalogue name. Only [A-Za-z0-9._-] survive,
 // so the Content-Disposition value needs no escaping.
 String exportName(const String& path){
  String base=path.substring(path.lastIndexOf('/')+1),ext=base.substring(base.lastIndexOf('.'));
+ if(path.startsWith("/fm1/backups/"))base=backupDisplayName(path)+ext;
  if(path.startsWith("/fm1/packages/"))for(size_t i=0;i<entryCount;i++)if(entryIndex[i].localPath==path){String n=readEntry(i).name;n.replace(' ','-');n=safeId(n);if(n.length())base=n+"-"+readEntry(i).version+ext;break;}
  base=base.substring(0,base.length()-ext.length());base.replace(' ','-');
  ext=safeId(ext,16);base=safeId(base,96-ext.length())+ext;
@@ -315,7 +340,7 @@ bool requestNetworkJob(const Job& next);
 void describeStoredFile(JsonObject row,const String& path){
  String name=path.substring(path.lastIndexOf('/')+1),package=path;
  row["name"]=name;row["version"]="";row["author"]="";row["kind"]="File";row["deletablePackage"]=false;
- if(path.startsWith("/fm1/backups/")){row["kind"]=path.endsWith(".json")?"Backup metadata":"Backup";return;}
+ if(path.startsWith("/fm1/backups/")){row["name"]=backupDisplayName(path);row["kind"]=path.endsWith(".json")?"Backup metadata":"Backup";return;}
  if(path.startsWith("/fm1/logs/")){row["kind"]="Session log";return;}
  if(!path.startsWith("/fm1/packages/"))return;
  if(path.endsWith(".fwsc.json")){package.remove(package.length()-5);row["kind"]="Firmware metadata";}
@@ -508,7 +533,7 @@ void appSetup(){
 #else
  storageReady=LittleFS.begin(false);disk=&LittleFS;
 #endif
- if(storageReady){for(auto path:{"/fm1","/fm1/packages","/fm1/backups","/fm1/logs"})disk->mkdir(path);loadCatalogue();}else { notice="Storage setup needed"; localPage=LocalPage::Setup; }
+ if(storageReady){for(auto path:{"/fm1","/fm1/packages","/fm1/backups","/fm1/logs"})disk->mkdir(path);loadCatalogue();}else { notice="Storage setup needed"; localPage=LocalPage::Setup; actionMenu=false; }
  if(storageReady)removeStaleParts();
  transportBegin(*disk);
  char pass[20];snprintf(pass,sizeof(pass),"fm1-%08lx",(unsigned long)(ESP.getEfuseMac()&0xffffffff));apPassword=pass;

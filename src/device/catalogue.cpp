@@ -124,4 +124,23 @@ String resolveMakerAsset(fs::FS& fs,const String& id,String& url,String& hash,St
  int matches=0;for(JsonObject asset:doc["assets"].as<JsonArray>()){String name=asset["name"]|"",candidate=asset["browser_download_url"]|"";if(!name.endsWith(".fwsc")||name.indexOf('/')>=0||name.length()>192)continue;if(expectedSize&&asset["size"].as<uint32_t>()!=expectedSize)continue;if(compiled&&regexec(&regex,name.c_str(),0,nullptr,0)!=0)continue;String base="https://github.com/"+repo+"/releases/download/"+encode(tag)+"/";if(!candidate.startsWith(base)||decode(candidate.substring(base.length()))!=name)continue;url=candidate;matches++;}
  if(compiled)regfree(&regex);return matches==1?String():"Expected exactly one matching maker .fwsc release asset";
 }
+// Identity patterns identify a project, not an exact release. Ambiguous or
+// malformed catalogues must never attach a misleading project name to a backup.
+String firmwareNameForIdentity(fs::FS& fs,const String& identity){
+ if(identity.isEmpty() || identity.length()>128)return "";
+ String name;unsigned matches=0;
+ File file=fs.open("/fm1/catalogue.json");
+ String error=scanCatalogue(file,[&](uint32_t,JsonObject entry){
+  bool match=identity==String(entry["identity"]|"");
+  String pattern=entry["identity_pattern"]|"";
+  if(!match && pattern.length()){
+   String translated;int flags;regex_t compiled;
+   if(compileAssetPattern(pattern,translated,flags).isEmpty() && regcomp(&compiled,translated.c_str(),flags)==0){
+    match=regexec(&compiled,identity.c_str(),0,nullptr,0)==0;regfree(&compiled);
+   }
+  }
+  if(match){++matches;name=entry["name"]|"";}
+ });
+ file.close();return error.isEmpty() && matches==1?name:String();
+}
 } // namespace device

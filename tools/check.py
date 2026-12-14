@@ -66,3 +66,9 @@ subprocess.run([sys.executable, 'tools/check_package_update.py'], cwd=root, chec
 subprocess.run([sys.executable, 'tools/check_update_selection.py'], cwd=root, check=True)
 
 subprocess.run([sys.executable, 'tools/check_file_labels.py'], cwd=root, check=True)
+
+subprocess.run([sys.executable, 'tools/check_storage_setup.py'], cwd=root, check=True)
+
+subprocess.run([sys.executable, 'tools/check_backup_identity.py'], cwd=root, check=True)
+
+subprocess.run([sys.executable, 'tools/check_backup_labels.py'], cwd=root, check=True)

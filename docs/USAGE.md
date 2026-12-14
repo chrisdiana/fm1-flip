@@ -48,6 +48,8 @@ Manually copied files without metadata can only be identified if their hash stil
 
 ### Optional backups and restore
 
+Backup lists and browser exports include the FM-1’s reported firmware identity. A cached catalogue can supply a project name when the identity matches exactly one project. Identity patterns do not establish an exact release, so these labels say **version unknown**, including for firmware installed outside Flip. Internal `backup-N.bin` and matching `.json` paths stay stable for restore and deletion; keep both files together. Older backups gain labels from their existing identity metadata when available.
+
 Choose **Home → Create backup** to save a complete **1 MiB** FM-1 image, checked against device CRC and reread from storage. This connects automatically when needed. Existing backups are not removed during installation.
 
 To restore, first use **Connect FM-1** to identify the target, then choose **Backups → selected backup → Restore on FM-1** and physically confirm. Restoration creates a fresh rollback backup and needs additional free space. It preserves boot/calibration sectors and refuses an image with mismatched protected bytes or device identity. It is not a bootloader replacement tool.
@@ -112,3 +114,5 @@ python3 tools/sync_catalogue.py --cache .cache/catalogue-cache.json --output .ca
 ```
 
 Import the JSON through the web page or copy it to `/fm1/catalogue.json` on SD. The helper exports 96 entries per page; pass `--page N` for another page. Device refresh supports the full feed up to its bounded limit. Firmware package bytes come from makers' releases.
+
+The header’s **NO FM-1**, **USB LIVE** and **USB ROM** labels describe the FM-1 USB connection. They are independent of the green Wi-Fi indicator; Internet downloads can work while no FM-1 is connected.

@@ -351,8 +351,14 @@ bool backupDevice(String& error) {
  if(crc!=expected || !disk->rename(part,final)) { error="Backup verification/commit failed"; return false; }
  File metadata=disk->open(base+".json",FILE_WRITE);
  if(!metadata) { error="Backup saved but metadata failed; cannot mark verified"; return false; }
- char json[384];snprintf(json,sizeof json,"{\"model\":\"FM-1\",\"size\":%lu,\"crc32\":\"%08lx\",\"flash_id\":\"%06lx\",\"chip_key\":\"%04x\",\"unique_id\":\"%s\",\"firmware\":\"%s\",\"verified\":true}\n",(unsigned long)FlashSize,(unsigned long)crc,(unsigned long)chip.flash_id,chip.chip_key,uniqueId().c_str(),observedFirmware.c_str());
- bool wrote=metadata.print(json)==strlen(json);metadata.close();
+ JsonDocument json;json["model"]="FM-1";json["size"]=FlashSize;
+ char value[16];snprintf(value,sizeof value,"%08lx",(unsigned long)crc);json["crc32"]=value;
+ snprintf(value,sizeof value,"%06lx",(unsigned long)chip.flash_id);json["flash_id"]=value;
+ snprintf(value,sizeof value,"%04x",chip.chip_key);json["chip_key"]=value;
+ json["unique_id"]=uniqueId();json["firmware"]=observedFirmware;
+ json["firmwareName"]=firmwareNameForIdentity(*disk,observedFirmware);
+ json["verified"]=true;
+ bool wrote=serializeJson(json,metadata)==measureJson(json);metadata.close();
  if(!wrote) { error="Backup metadata write failed";return false; }
  backupPath=final;backupCrc=crc;
  baselineExists.store(true);

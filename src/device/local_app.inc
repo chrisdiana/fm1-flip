@@ -6,7 +6,7 @@ namespace local = device::local;
 enum class LocalPage { Home, Wifi, Backups, BackupActions, History, Setup, WebUi, Info, Storage, StoragePackages };
 enum class LocalConfirmation { None, Format, DeleteBackup, DeletePackage, DeleteLogs, EraseAll };
 struct WifiChoice { String ssid; int rssi; bool open; };
-struct BackupChoice { String path; uint32_t size; uint32_t number; };
+struct BackupChoice { String path; uint32_t size; uint32_t number; String label; };
 struct StorageGroup { uint32_t files = 0, bins = 0; uint64_t bytes = 0; };
 struct PackageChoice { String path; uint32_t size; String label; };
 
@@ -236,7 +236,7 @@ void openBackups() {
         if (file.isDirectory() || !name.endsWith(".bin")) continue;
         name = name.substring(name.lastIndexOf('/') + 1);
         uint32_t number = name.startsWith("backup-") ? name.substring(7).toInt() : 0;
-        BackupChoice choice{String("/fm1/backups/") + name, uint32_t(file.size()), number};
+        BackupChoice choice{String("/fm1/backups/") + name, uint32_t(file.size()), number, {}};
         if (backupChoices.size() < 48) backupChoices.push_back(choice);
         else {
             auto oldest = std::min_element(backupChoices.begin(), backupChoices.end(),
@@ -246,6 +246,7 @@ void openBackups() {
     }
     std::sort(backupChoices.begin(), backupChoices.end(),
         [](const BackupChoice& a, const BackupChoice& b) { return a.number > b.number; });
+    for (auto& backup : backupChoices) backup.label = backupDisplayName(backup.path);
     backupSelected = 0;
     localPage = LocalPage::Backups;
     actionMenu = false;
@@ -253,6 +254,7 @@ void openBackups() {
 }
 
 String backupLabel(const BackupChoice& backup) {
+    if (backup.label.length()) return backup.label;
     if (backup.number) return "Backup " + String((unsigned long)backup.number);
     return backup.path.substring(backup.path.lastIndexOf('/') + 1);
 }
@@ -455,7 +457,7 @@ void completeLocalConfirmation() {
             loadCatalogue();
             localPage = LocalPage::Home;
             notice = "Internal storage initialized";
-        } else notice = "Storage initialization failed";
+        } else { notice = "Storage initialization failed"; showLocalInfo("Storage initialization failed", "Could not format or mount internal storage. Check the installed partition layout, then return to Storage & export to retry."); }
 #endif
     } else if (localConfirmation == LocalConfirmation::DeleteBackup) {
         String path = localConfirmationPath;
@@ -612,7 +614,7 @@ void activateLocal() {
             armLocalConfirmation(LocalConfirmation::DeletePackage, packageChoices[packageSelected].path);
     }
     else if (localPage == LocalPage::History) backLocal();
-    else if (localPage == LocalPage::Setup) {
+    else if (localPage == LocalPage::Setup || (!storageReady && localPage == LocalPage::Home && mainTab != 2)) {
 #ifndef FM1_CARDPUTER
         armLocalConfirmation(LocalConfirmation::Format);
 #else
@@ -664,8 +666,8 @@ void appendWindow(ui::Frame& frame, const std::vector<ui::Row>& rows, size_t cur
 ui::Frame buildLocalFrame(const TransportStatus& transport) {
     ui::Frame frame;
     frame.wifiConnected=wifiEnabled && WiFi.status()==WL_CONNECTED;
-    frame.connected = transport.mode != TransportMode::Disconnected;
-    frame.right = transport.mode == TransportMode::Rom ? "USB ROM" : transport.firmwareLive ? "USB LIVE" : "OFFLINE";
+    frame.connected = transport.mode == TransportMode::Rom || transport.firmwareLive;
+    frame.right = transport.mode == TransportMode::Rom ? "USB ROM" : transport.firmwareLive ? "USB LIVE" : "NO FM-1";
 #ifdef FM1_CARDPUTER
     const char* browseHint = ";/. Move / Open , Back Fn+F Home";
     const char* menuHint = ";/. Move  / Choose Esc/, Back";

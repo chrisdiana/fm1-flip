@@ -16,6 +16,7 @@ class String:public std::string{public:using std::string::string;String(std::str
 struct Entry{String name,version;};Entry entry;
 struct Ref{String localPath;};size_t entryCount=1;Ref entryIndex[]={{"/fm1/packages/hash.fwsc"}};
 Entry readEntry(size_t){return entry;}
+String backupDisplayName(const String&){return "Skiff FM-1_727 version unknown backup-1";}
 '''+fn+r'''
 int main(){
  for(auto name:{String("Normal firmware"),String(80,'n'),String("bad\"\r\nheader")}){
@@ -23,7 +24,7 @@ int main(){
   assert(out.size()>=5&&out.substr(out.size()-5)==".fwsc");
   for(char c:out)assert(isalnum((unsigned char)c)||c=='.'||c=='_'||c=='-');
  }
- assert(exportName("/fm1/backups/backup-1.bin")=="fm1-backup-1.bin");
+ assert(exportName("/fm1/backups/backup-1.bin")=="fm1-Skiff-FM-1_727-version-unknown-backup-1.bin");
  assert(exportName("/fm1/logs/session-1.txt")=="fm1-session-1.txt");
  std::cout<<"Export names: preserve package/backup/log extensions and sanitize headers\n";
 }

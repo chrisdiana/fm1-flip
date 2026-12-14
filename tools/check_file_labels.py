@@ -18,6 +18,7 @@ using String=std::string;
 bool starts(const String& text,const String& prefix){return text.rfind(prefix,0)==0;}
 bool ends(const String& text,const String& suffix){return text.size()>=suffix.size()&&text.compare(text.size()-suffix.size(),suffix.size(),suffix)==0;}
 struct Ref{String localPath;};Ref entryIndex[]={{""},{"/fm1/packages/hash.fwsc"},{"/fm1/packages/older.fwsc"}};size_t entryCount=3,reads=0;
+String backupDisplayName(const String&){return "Skiff (FM-1_727) - version unknown - backup-1";}
 struct Entry{String name,version,author;};
 Entry readEntry(size_t index){++reads;assert(index!=0);return {"Example firmware",index==1?"2.0":"1.0","Maker"};}
 '''+fn+r'''
@@ -33,7 +34,7 @@ int main(){
  describeStoredFile(row.to<JsonObject>(),"/fm1/packages/manual.fwsc");
  assert(row["name"]=="manual.fwsc"&&row["version"]==""&&row["deletablePackage"]==true);
  describeStoredFile(row.to<JsonObject>(),"/fm1/logs/session-1.txt");assert(row["kind"]=="Session log"&&!row["deletablePackage"].as<bool>());
- describeStoredFile(row.to<JsonObject>(),"/fm1/backups/backup-1.json");assert(row["kind"]=="Backup metadata");
+ describeStoredFile(row.to<JsonObject>(),"/fm1/backups/backup-1.json");assert(row["kind"]=="Backup metadata" && row["name"]=="Skiff (FM-1_727) - version unknown - backup-1");
  assert(reads==3);
  std::cout<<"File labels: saved names/versions, associated metadata, manual files, logs/backups and package deletion flags passed\n";
 }
